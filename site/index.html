@@ -91,8 +91,8 @@
 </figure>
 <figure class="sc">
 <header><h4 data-i18n="stats.thru.title">Tickets through the line</h4><a class="src" href="https://github.com/seretos-agents/ecosystem-statistics/issues/14" target="_blank" rel="noopener">#14 throughput</a></header>
-<p class="why" data-i18n="stats.thru.why">Closed per day by outcome. A manual close never saw a green CI — it did not come out of the pipeline.</p>
-<div class="lg"><span><i style="background:var(--sys)"></i><span data-i18n="stats.thru.completed">completed</span></span><span><i style="background:var(--you)"></i><span data-i18n="stats.thru.manual">closed by hand</span></span><span><i style="background:var(--line2)"></i><span data-i18n="stats.thru.not_planned">not planned</span></span><span><i class="ln" style="background:var(--ok-fg)"></i><span data-i18n="stats.thru.released">released</span></span></div>
+<p class="why" data-i18n="stats.thru.why">Closed per day, split by how the ticket got done. Outside the pipeline means no green pipeline CI — including AI sessions that worked without the pipeline.</p>
+<div class="lg"><span><i style="background:var(--sys)"></i><span data-i18n="stats.thru.pipeline">via the pipeline</span></span><span><i style="background:var(--you)"></i><span data-i18n="stats.thru.manual">done outside the pipeline</span></span><span><i class="ln" style="background:var(--ok-fg)"></i><span data-i18n="stats.thru.released">released</span></span></div>
 <div class="plot" id="p-thru"></div>
 <div class="axis"></div>
 <div class="mini q4" id="m-thru"></div>
