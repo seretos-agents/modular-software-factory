@@ -82,7 +82,7 @@ test('initStats renders KPI tiles and a one-day badge from the data branch', asy
   // Rendered values are the kpis() values of the latest day, formatted (not just "some digit").
   const rendered = [...tiles].map((t) => [t.dataset.kpi, t.querySelector('b').textContent]);
   assert.deepEqual(rendered, kpis([day(LATEST)]).map((k) => [k.key, fmtKpi(k.key, k.value)]));
-  assert.deepEqual(rendered.map((r) => r[1]), ['0.26%', '0.04%', '89.5%', '0%', '100%', '18']);
+  assert.deepEqual(rendered.map((r) => r[1]), ['0.26%', '0.04%', '88.2%', '0%', '100%', '18']);
   const sample = doc.querySelector('#stats .sample');
   assert.ok(sample, '.sample badge exists');
   const expected = MESSAGES.en['stats.sample.one'].replace('{n}', '1');
@@ -95,7 +95,7 @@ test('initStats renders the latest of several days, not the first', async () => 
   const calls = [];
   const { doc } = await setup({ fetchImpl: makeFetch(calls, { days: INDEX.days }) });
   const vals = [...doc.querySelectorAll('#kstrip .kt b')].map((b) => b.textContent);
-  assert.deepEqual(vals, ['0.26%', '0.04%', '89.5%', '0%', '100%', '18']);
+  assert.deepEqual(vals, ['0.26%', '0.04%', '88.2%', '0%', '100%', '18']);
   const sample = doc.querySelector('#stats .sample').textContent.trim();
   assert.equal(sample, MESSAGES.en['stats.sample.many'].replace('{n}', '4'));
 });
@@ -117,7 +117,7 @@ test('initStats renders human-readable stage labels and the 4-stat mini from tot
   }
   assert.ok(!/[a-z]_to_[a-z]/.test(cycle), 'no snake_case stage key leaks into the UI');
   const nums = [...doc.querySelectorAll('#m-thru > *')].map((c) => c.querySelector('b')?.textContent.trim());
-  assert.deepEqual(nums, ['17', '2', '0', '8']); // completed, manual, not_planned, released on 2026-09-30
+  assert.deepEqual(nums, ['17', '15', '2', '8']); // closed, pipeline, manual, released on 2026-09-30
 });
 
 test('initStats shows the regression-chains empty state when there are no chains', async () => {
@@ -191,14 +191,14 @@ test('kpis values are computed from the latest day totals', () => {
   const v = Object.fromEntries(kpis(ONE).map((t) => [t.key, t.value]));
   close(v.churn, 0.0026); // branch_churn.value
   close(v.rework, 0.0004); // main_rework.value
-  close(v.completed, 17 / 19); // closed.completed / (completed+manual+not_planned+other)
+  close(v.completed, 15 / 17); // closed.pipeline / (pipeline+manual)
   close(v.autoAnswered, 0); // auto_answered / (auto_answered+escalated+in_progress)
   close(v.releasedWithoutAsking, 1); // released_without_asking / released = 8/8
   assert.equal(v.chains, 18); // regression_chains.active
   const v28 = Object.fromEntries(kpis([day('2026-09-28')]).map((t) => [t.key, t.value]));
   close(v28.autoAnswered, 2 / 36);
   close(v28.releasedWithoutAsking, 31 / 32);
-  close(v28.completed, 45 / 66);
+  close(v28.completed, 28 / 47);
 });
 
 test('kpi series carry each day own value, ordered like the input days', () => {
@@ -207,7 +207,7 @@ test('kpi series carry each day own value, ordered like the input days', () => {
   assert.deepEqual(by.chains, [65, 21, 64, 18]);
   assert.deepEqual(by.churn, T.map((t) => t.branch_churn.value));
   assert.deepEqual(by.rework, T.map((t) => t.main_rework.value));
-  assert.deepEqual(by.completed, T.map((t) => { const c = t.throughput.closed; return c.completed / (c.completed + c.manual + c.not_planned + c.other); }));
+  assert.deepEqual(by.completed, T.map((t) => { const c = t.throughput.closed; return c.pipeline / (c.pipeline + c.manual); }));
   assert.deepEqual(by.autoAnswered, T.map((t) => { const e = t.escalations; return e.auto_answered / (e.auto_answered + e.escalated + e.in_progress); }));
   assert.deepEqual(by.releasedWithoutAsking, T.map((t) => t.clarification.released_without_asking / t.clarification.released));
   for (const k of Object.keys(by)) assert.ok(new Set(by[k]).size > 1, `${k} series varies across the fixture days`);
@@ -227,19 +227,22 @@ test('churnSeries and throughputSeries give one point per day with the right fie
   assert.deepEqual(churnSeries(ALL).map((p) => p.date), INDEX.days);
   assert.deepEqual(churnSeries(ALL).map((p) => p.churn), ALL.map((d) => d.totals.branch_churn.value));
   assert.deepEqual(churnSeries(ALL).map((p) => p.rework), ALL.map((d) => d.totals.main_rework.value));
-  assert.deepEqual(throughputSeries(ALL).map((p) => p.completed), ALL.map((d) => d.totals.throughput.closed.completed));
+  assert.deepEqual(throughputSeries(ALL).map((p) => p.pipeline), ALL.map((d) => d.totals.throughput.closed.pipeline));
   assert.deepEqual(throughputSeries(ALL).map((p) => p.released), ALL.map((d) => d.totals.throughput.events.released));
   assert.deepEqual(throughputSeries(ALL).map((p) => p.manual), ALL.map((d) => d.totals.throughput.closed.manual));
-  assert.deepEqual(throughputSeries(ALL).map((p) => p.not_planned), ALL.map((d) => d.totals.throughput.closed.not_planned));
+  // pipeline + manual and completed + not_planned + other are two partitions of the same closed tickets.
+  const closedPerDay = ALL.map((d) => { const c = d.totals.throughput.closed; return c.completed + c.not_planned + c.other; });
+  assert.deepEqual(throughputSeries(ALL).map((p) => p.closed), closedPerDay);
+  assert.deepEqual(throughputSeries(ALL).map((p) => p.pipeline + p.manual), closedPerDay);
   close(churnSeries(ONE)[0].churn, 0.0026);
   close(churnSeries(ONE)[0].rework, 0.0004);
   assert.deepEqual(throughputSeries([day('2026-09-28')])[0], {
-    date: '2026-09-28', completed: 45, manual: 19, not_planned: 2, released: 33,
+    date: '2026-09-28', closed: 47, pipeline: 28, manual: 19, released: 33,
   });
 });
 
 test('throughputMini takes the four numbers from the latest day totals.throughput', () => {
-  assert.deepEqual(throughputMini(ALL), { completed: 17, manual: 2, not_planned: 0, released: 8 });
+  assert.deepEqual(throughputMini(ALL), { closed: 17, pipeline: 15, manual: 2, released: 8 });
 });
 
 test('cycleRows come back in STAGES order with human-readable labels in both languages', () => {
@@ -352,7 +355,7 @@ test('every transform tolerates a day with empty totals and never yields NaN', (
   }
   assert.equal(churnSeries(EMPTY).length, 1);
   assert.equal(throughputSeries(EMPTY).length, 1);
-  assert.deepEqual(throughputMini(EMPTY), { completed: 0, manual: 0, not_planned: 0, released: 0 });
+  assert.deepEqual(throughputMini(EMPTY), { closed: 0, pipeline: 0, manual: 0, released: 0 });
   assert.equal(cycleRows(EMPTY).length, STAGES.length);
   assert.ok(cycleRows(EMPTY).every((r) => r.median === 0 && r.p90 === 0));
   assert.equal(roundsRows(EMPTY, 'dev').length, GATES.length);
@@ -389,4 +392,107 @@ test('lane toggle re-renders rounds from the selected lane without refetching', 
   assert.equal(prose.getAttribute('aria-pressed'), 'true');
   assert.equal(dev.getAttribute('aria-pressed'), 'false');
   assert.equal(calls.length, n, 'no refetch on toggle');
+});
+
+// ---------------------------------------------------------------- 5. throughput counts each closed ticket once (#69)
+
+// The real 2026-12-12 closed counts. `released` (20) is above the double-counted 17, so the released
+// marker, not the bar, sets the axis-wide y maximum.
+const DEC12 = synth('2026-12-12', (o) => {
+  o.totals.throughput.closed = { completed: 14, manual: 3, not_planned: 0, other: 0, pipeline: 11 };
+  o.totals.throughput.events.released = 20;
+});
+
+async function setupDays(dailies) {
+  const days = Object.keys(dailies);
+  return setup({ fetchImpl: makeFetch([], { days, daily: dailies }) });
+}
+
+// Tickets drawn per day, left to right. The scale is read off the rendered released marker
+// (0 sits at y=146), so it holds whatever y maximum the renderer chose for the axis.
+function barTickets(doc, released) {
+  const marker = doc.querySelector('#p-thru polyline');
+  const dot = doc.querySelector('#p-thru rect[fill="var(--ok-fg)"]');
+  const markerY = marker
+    ? Number(marker.getAttribute('points').split(' ')[0].split(',')[1])
+    : Number(dot.getAttribute('y')) + Number(dot.getAttribute('height')) / 2;
+  const pxPerTicket = (146 - markerY) / released[0];
+  const byX = new Map();
+  for (const r of doc.querySelectorAll('#p-thru rect:not([fill="var(--ok-fg)"])')) {
+    const x = Number(r.getAttribute('x'));
+    byX.set(x, (byX.get(x) ?? 0) + Number(r.getAttribute('height')));
+  }
+  return [...byX].sort((a, b) => a[0] - b[0]).map(([, height]) => height / pxPerTicket);
+}
+
+test('throughput bar draws each closed ticket exactly once (2026-12-12: 14, not 17)', async () => {
+  const { doc } = await setupDays({ '2026-12-12': DEC12 });
+  const bars = barTickets(doc, [20]);
+  assert.equal(bars.length, 1);
+  close(bars[0], 14);
+});
+
+test('every fixture day bar is as high as the number of tickets closed that day', async () => {
+  const { doc } = await setupDays(DAILY);
+  const bars = barTickets(doc, INDEX.days.map((d) => DAILY[d].totals.throughput.events.released));
+  const expected = INDEX.days.map((d) => {
+    const c = DAILY[d].totals.throughput.closed;
+    return c.completed + c.not_planned + c.other;
+  });
+  assert.equal(bars.length, expected.length);
+  // Rounded only to strip float noise; all days are compared together so a failure shows each one.
+  assert.deepEqual(bars.map((n) => Math.round(n * 1e6) / 1e6), expected);
+});
+
+test('pipeline KPI tile shows pipeline / (pipeline + manual)', async () => {
+  const { doc } = await setupDays({ '2026-12-12': DEC12 });
+  assert.equal(doc.querySelector('#kstrip .kt[data-kpi="completed"] b').textContent, '78.6%'); // 11 of 14
+});
+
+test('pipeline KPI tile does not use the completed count as its denominator', async () => {
+  // 20 closed: completed 14 + not_planned 6 = pipeline 11 + manual 9, so completed (14) differs from closed (20).
+  const skipped = synth('2026-12-14', (o) => {
+    o.totals.throughput.closed = { completed: 14, manual: 9, not_planned: 6, other: 0, pipeline: 11 };
+  });
+  const { doc } = await setupDays({ '2026-12-14': skipped });
+  assert.equal(doc.querySelector('#kstrip .kt[data-kpi="completed"] b').textContent, '55%'); // 11 of 20
+});
+
+test('a day with no closed tickets renders without error', async () => {
+  const zero = synth('2026-12-13', (o) => {
+    o.totals.throughput.closed = { completed: 0, manual: 0, not_planned: 0, other: 0, pipeline: 0 };
+  });
+  const { doc } = await setupDays({ '2026-12-13': zero });
+  assert.equal(doc.querySelector('#kstrip .kt[data-kpi="completed"] b').textContent, '0%');
+  assert.equal(doc.querySelectorAll('#p-thru rect:not([fill="var(--ok-fg)"])').length, 0);
+});
+
+test('manual closes are described as done outside the pipeline, never as closed by hand', () => {
+  const banned = /closed by hand|von Hand geschlossen/i;
+  for (const lang of ['en', 'de']) {
+    for (const [key, text] of Object.entries(MESSAGES[lang])) {
+      assert.ok(!banned.test(String(text)), `${lang} ${key}: "${text}"`);
+    }
+  }
+  assert.ok(!banned.test(html), 'index.html has no "closed by hand" wording');
+  for (const key of ['stats.thru.manual', 'stats.thru.why']) {
+    assert.match(MESSAGES.en[key], /outside the pipeline/i, `en ${key}`);
+    assert.match(MESSAGES.de[key], /außerhalb der Pipeline/i, `de ${key}`);
+  }
+});
+
+test('throughput legend, explanation and mini render the outside-the-pipeline wording in EN and DE', async () => {
+  const { doc } = await setup({ fetchImpl: makeFetch([], { days: ['2026-12-12'], daily: { '2026-12-12': DEC12 } }), i18n: true });
+  const figure = doc.querySelector('#p-thru').closest('figure');
+  for (const [lang, wording] of [['en', /outside the pipeline/i], ['de', /außerhalb der Pipeline/i]]) {
+    doc.querySelector(`[data-lang="${lang}"]`).click();
+    assert.equal(doc.documentElement.lang, lang);
+    // The legend entry of the manual colour, and the mini cell showing DEC12's manual count (3).
+    const legend = figure.querySelector('.lg i[style*="var(--you)"]').parentElement.textContent;
+    assert.match(legend, wording, `${lang} legend`);
+    const cell = [...figure.querySelectorAll('#m-thru > *')].find((c) => c.querySelector('b').textContent === '3');
+    assert.match(cell.querySelector('span').textContent, wording, `${lang} mini`);
+    assert.match(figure.querySelector('.why').textContent, wording, `${lang} explanation`);
+    assert.doesNotMatch(figure.textContent, /closed by hand|von Hand geschlossen/i, `${lang} figure`);
+  }
 });

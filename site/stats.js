@@ -57,10 +57,7 @@ function dayKpis(t) {
   return {
     churn: num(t, 'branch_churn.value'),
     rework: num(t, 'main_rework.value'),
-    completed: share(
-      num(t, 'throughput.closed.completed'),
-      num(closed, 'completed') + num(closed, 'manual') + num(closed, 'not_planned') + num(closed, 'other'),
-    ),
+    completed: share(num(closed, 'pipeline'), num(closed, 'pipeline') + num(closed, 'manual')),
     autoAnswered: share(num(esc, 'auto_answered'), num(esc, 'auto_answered') + num(esc, 'escalated') + num(esc, 'in_progress')),
     releasedWithoutAsking: share(num(t, 'clarification.released_without_asking'), num(t, 'clarification.released')),
     chains: num(t, 'regression_chains.active'),
@@ -82,12 +79,12 @@ export function churnSeries(days) {
   }));
 }
 
-const thruOf = (t) => ({
-  completed: num(t, 'throughput.closed.completed'),
-  manual: num(t, 'throughput.closed.manual'),
-  not_planned: num(t, 'throughput.closed.not_planned'),
-  released: num(t, 'throughput.events.released'),
-});
+// pipeline and manual partition every closed ticket, so they are the only two counts the chart adds up.
+const thruOf = (t) => {
+  const pipeline = num(t, 'throughput.closed.pipeline');
+  const manual = num(t, 'throughput.closed.manual');
+  return { closed: pipeline + manual, pipeline, manual, released: num(t, 'throughput.events.released') };
+};
 
 export function throughputSeries(days) {
   return days.map((d) => ({ date: d.date, ...thruOf(totalsOf(d)) }));
@@ -286,7 +283,7 @@ export async function initStats(doc, win, { fetch = win.fetch?.bind(win), dict =
 
   function renderThroughput(days) {
     const ts = throughputSeries(days);
-    const max = Math.max(...ts.map((p) => p.completed + p.manual + p.not_planned), ...ts.map((p) => p.released), 0) || 1;
+    const max = Math.max(...ts.map((p) => p.closed), ...ts.map((p) => p.released), 0) || 1;
     const slot = 300 / ts.length;
     const bw = Math.min(slot * 0.7, 40);
     const y = (v) => 146 - (v / max) * 140;
@@ -294,7 +291,7 @@ export async function initStats(doc, win, { fetch = win.fetch?.bind(win), dict =
     ts.forEach((p, i) => {
       const x = slot * i + (slot - bw) / 2;
       let base = 146;
-      for (const [k, color] of [['completed', 'var(--sys)'], ['manual', 'var(--you)'], ['not_planned', 'var(--line2)']]) {
+      for (const [k, color] of [['pipeline', 'var(--sys)'], ['manual', 'var(--you)']]) {
         const hh = (p[k] / max) * 140;
         if (hh > 0) bars.push(s('rect', { x, y: base - hh, width: bw, height: hh, fill: color }));
         base -= hh;
@@ -307,7 +304,7 @@ export async function initStats(doc, win, { fetch = win.fetch?.bind(win), dict =
     $('p-thru').replaceChildren(svg(300, 150, [...bars, relEl]));
     axis('p-thru', days);
     const m = throughputMini(days);
-    $('m-thru').replaceChildren(...['completed', 'manual', 'not_planned', 'released'].map((k) =>
+    $('m-thru').replaceChildren(...['closed', 'pipeline', 'manual', 'released'].map((k) =>
       h('div', {}, [h('b', { text: String(m[k]) }), h('span', { i18n: `stats.thru.${k}` })])));
   }
 
