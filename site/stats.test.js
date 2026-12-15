@@ -446,6 +446,15 @@ test('pipeline KPI tile shows pipeline / (pipeline + manual)', async () => {
   assert.equal(doc.querySelector('#kstrip .kt[data-kpi="completed"] b').textContent, '78.6%'); // 11 of 14
 });
 
+test('pipeline KPI tile does not use the completed count as its denominator', async () => {
+  // 20 closed: completed 14 + not_planned 6 = pipeline 11 + manual 9, so completed (14) differs from closed (20).
+  const skipped = synth('2026-12-14', (o) => {
+    o.totals.throughput.closed = { completed: 14, manual: 9, not_planned: 6, other: 0, pipeline: 11 };
+  });
+  const { doc } = await setupDays({ '2026-12-14': skipped });
+  assert.equal(doc.querySelector('#kstrip .kt[data-kpi="completed"] b').textContent, '55%'); // 11 of 20
+});
+
 test('a day with no closed tickets renders without error', async () => {
   const zero = synth('2026-12-13', (o) => {
     o.totals.throughput.closed = { completed: 0, manual: 0, not_planned: 0, other: 0, pipeline: 0 };
@@ -466,5 +475,21 @@ test('manual closes are described as done outside the pipeline, never as closed 
   for (const key of ['stats.thru.manual', 'stats.thru.why']) {
     assert.match(MESSAGES.en[key], /outside the pipeline/i, `en ${key}`);
     assert.match(MESSAGES.de[key], /außerhalb der Pipeline/i, `de ${key}`);
+  }
+});
+
+test('throughput legend, explanation and mini render the outside-the-pipeline wording in EN and DE', async () => {
+  const { doc } = await setup({ fetchImpl: makeFetch([], { days: ['2026-12-12'], daily: { '2026-12-12': DEC12 } }), i18n: true });
+  const figure = doc.querySelector('#p-thru').closest('figure');
+  for (const [lang, wording] of [['en', /outside the pipeline/i], ['de', /außerhalb der Pipeline/i]]) {
+    doc.querySelector(`[data-lang="${lang}"]`).click();
+    assert.equal(doc.documentElement.lang, lang);
+    // The legend entry of the manual colour, and the mini cell showing DEC12's manual count (3).
+    const legend = figure.querySelector('.lg i[style*="var(--you)"]').parentElement.textContent;
+    assert.match(legend, wording, `${lang} legend`);
+    const cell = [...figure.querySelectorAll('#m-thru > *')].find((c) => c.querySelector('b').textContent === '3');
+    assert.match(cell.querySelector('span').textContent, wording, `${lang} mini`);
+    assert.match(figure.querySelector('.why').textContent, wording, `${lang} explanation`);
+    assert.doesNotMatch(figure.textContent, /closed by hand|von Hand geschlossen/i, `${lang} figure`);
   }
 });
