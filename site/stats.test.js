@@ -390,3 +390,81 @@ test('lane toggle re-renders rounds from the selected lane without refetching', 
   assert.equal(dev.getAttribute('aria-pressed'), 'false');
   assert.equal(calls.length, n, 'no refetch on toggle');
 });
+
+// ---------------------------------------------------------------- 5. throughput counts each closed ticket once (#69)
+
+// The real 2026-12-12 closed counts. `released` (20) is above the double-counted 17, so the released
+// marker, not the bar, sets the axis-wide y maximum.
+const DEC12 = synth('2026-12-12', (o) => {
+  o.totals.throughput.closed = { completed: 14, manual: 3, not_planned: 0, other: 0, pipeline: 11 };
+  o.totals.throughput.events.released = 20;
+});
+
+async function setupDays(dailies) {
+  const days = Object.keys(dailies);
+  return setup({ fetchImpl: makeFetch([], { days, daily: dailies }) });
+}
+
+// Tickets drawn per day, left to right. The scale is read off the rendered released marker
+// (0 sits at y=146), so it holds whatever y maximum the renderer chose for the axis.
+function barTickets(doc, released) {
+  const marker = doc.querySelector('#p-thru polyline');
+  const dot = doc.querySelector('#p-thru rect[fill="var(--ok-fg)"]');
+  const markerY = marker
+    ? Number(marker.getAttribute('points').split(' ')[0].split(',')[1])
+    : Number(dot.getAttribute('y')) + Number(dot.getAttribute('height')) / 2;
+  const pxPerTicket = (146 - markerY) / released[0];
+  const byX = new Map();
+  for (const r of doc.querySelectorAll('#p-thru rect:not([fill="var(--ok-fg)"])')) {
+    const x = Number(r.getAttribute('x'));
+    byX.set(x, (byX.get(x) ?? 0) + Number(r.getAttribute('height')));
+  }
+  return [...byX].sort((a, b) => a[0] - b[0]).map(([, height]) => height / pxPerTicket);
+}
+
+test('throughput bar draws each closed ticket exactly once (2026-12-12: 14, not 17)', async () => {
+  const { doc } = await setupDays({ '2026-12-12': DEC12 });
+  const bars = barTickets(doc, [20]);
+  assert.equal(bars.length, 1);
+  close(bars[0], 14);
+});
+
+test('every fixture day bar is as high as the number of tickets closed that day', async () => {
+  const { doc } = await setupDays(DAILY);
+  const bars = barTickets(doc, INDEX.days.map((d) => DAILY[d].totals.throughput.events.released));
+  const expected = INDEX.days.map((d) => {
+    const c = DAILY[d].totals.throughput.closed;
+    return c.completed + c.not_planned + c.other;
+  });
+  assert.equal(bars.length, expected.length);
+  // Rounded only to strip float noise; all days are compared together so a failure shows each one.
+  assert.deepEqual(bars.map((n) => Math.round(n * 1e6) / 1e6), expected);
+});
+
+test('pipeline KPI tile shows pipeline / (pipeline + manual)', async () => {
+  const { doc } = await setupDays({ '2026-12-12': DEC12 });
+  assert.equal(doc.querySelector('#kstrip .kt[data-kpi="completed"] b').textContent, '78.6%'); // 11 of 14
+});
+
+test('a day with no closed tickets renders without error', async () => {
+  const zero = synth('2026-12-13', (o) => {
+    o.totals.throughput.closed = { completed: 0, manual: 0, not_planned: 0, other: 0, pipeline: 0 };
+  });
+  const { doc } = await setupDays({ '2026-12-13': zero });
+  assert.equal(doc.querySelector('#kstrip .kt[data-kpi="completed"] b').textContent, '0%');
+  assert.equal(doc.querySelectorAll('#p-thru rect:not([fill="var(--ok-fg)"])').length, 0);
+});
+
+test('manual closes are described as done outside the pipeline, never as closed by hand', () => {
+  const banned = /closed by hand|von Hand geschlossen/i;
+  for (const lang of ['en', 'de']) {
+    for (const [key, text] of Object.entries(MESSAGES[lang])) {
+      assert.ok(!banned.test(String(text)), `${lang} ${key}: "${text}"`);
+    }
+  }
+  assert.ok(!banned.test(html), 'index.html has no "closed by hand" wording');
+  for (const key of ['stats.thru.manual', 'stats.thru.why']) {
+    assert.match(MESSAGES.en[key], /outside the pipeline/i, `en ${key}`);
+    assert.match(MESSAGES.de[key], /außerhalb der Pipeline/i, `de ${key}`);
+  }
+});
